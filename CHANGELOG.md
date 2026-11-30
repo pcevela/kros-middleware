@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+
+* Fix: the overwrite freeze on an invoice under approval or sent was keyed only by its number. KROS reuses the
+  number of a deleted last invoice, so a deleted sent invoice kept blocking corrections of the next invoice
+  that got its number (`409 invoiceFrozen`). The freeze now checks that the frozen invoice still exists
+  under that number in KROS; if KROS can't be asked, the overwrite stays refused.
+
 ## 0.2.2
 
 * Fix: approving or rejecting from the approval page failed with `403 crossOriginRejected` in real

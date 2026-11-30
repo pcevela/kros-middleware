@@ -449,9 +449,18 @@ class Core:
         return False
 
     async def check_frozen(self, body: Any) -> None:
-        """Refuse to overwrite an invoice that is under approval or has been submitted for sending."""
-        frozen = {ap.document_key(seq, num) for seq, num in await self.db.frozen_documents()}
-        frozen.discard(None)
+        """Refuse to overwrite an invoice that is under approval or has been submitted for sending.
+
+        Approvals remember the invoice's number, but KROS reuses the number of a deleted last invoice.
+        So when an upload names a frozen number, the frozen invoice is looked up by its id: if KROS no
+        longer has it under that number (deleted or renumbered), the freeze belongs to another document
+        and does not apply. If KROS can't be asked, the upload is refused.
+        """
+        frozen: dict[tuple[str, str], set[int]] = {}
+        for seq, num, invoice_id in await self.db.frozen_documents():
+            key = ap.document_key(seq, num)
+            if key is not None:
+                frozen.setdefault(key, set()).add(invoice_id)
         if not frozen:
             return
         data = body.get("data") if isinstance(body, dict) else None
@@ -463,14 +472,34 @@ class Core:
             if key is None:
                 raise HTTPError(400, "invalidDocumentNumber")
             sequence, number = key
-            for frozen_sequence, frozen_number in frozen:
+            for (frozen_sequence, frozen_number), invoice_ids in frozen.items():
                 # Conservative: an unknown sequence on either side counts as a match.
-                if frozen_number == number and (not sequence or not frozen_sequence or sequence == frozen_sequence):
-                    raise HTTPError(
-                        409,
-                        "invoiceFrozen",
-                        f"document {str(number_value)[:40]} is awaiting approval or has been sent",
-                    )
+                if frozen_number != number or (sequence and frozen_sequence and sequence != frozen_sequence):
+                    continue
+                for invoice_id in sorted(invoice_ids):
+                    if await self.still_holds_number(invoice_id, (frozen_sequence, frozen_number)):
+                        raise HTTPError(
+                            409,
+                            "invoiceFrozen",
+                            f"document {str(number_value)[:40]} is awaiting approval or has been sent",
+                        )
+
+    async def still_holds_number(self, invoice_id: int, key: tuple[str, str]) -> bool:
+        """Whether the invoice with this id still exists in KROS under this number (fail closed)."""
+        try:
+            invoice = await self.fetch_invoice(invoice_id)
+        except HTTPError as exc:
+            if exc.code == "invoiceNotFound":
+                log.info("freeze on %s %s ignored: invoice %s no longer exists", key[0], key[1], invoice_id)
+                return False
+            raise HTTPError(
+                409, "invoiceFrozen", "the invoice under this number may be frozen and KROS could not be asked"
+            ) from exc
+        current = ap.document_key(invoice.get("numberingSequence"), invoice.get("documentNumber"))
+        if current is None or current[1] != key[1] or (current[0] and key[0] and current[0] != key[0]):
+            log.info("freeze on %s %s ignored: invoice %s was renumbered", key[0], key[1], invoice_id)
+            return False
+        return True
 
     async def forward(
         self,

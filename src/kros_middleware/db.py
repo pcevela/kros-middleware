@@ -419,7 +419,7 @@ class Database:
             ).fetchone()[0]
         )
 
-    async def frozen_documents(self) -> list[tuple[str, str]]:
+    async def frozen_documents(self) -> list[tuple[str, str, int]]:
         """(numbering_sequence, document_number) of invoices that must not be overwritten.
 
         That is every invoice with an open approval, and every invoice whose send was
@@ -430,11 +430,11 @@ class Database:
 
         def _q(conn):
             rows = conn.execute(
-                """SELECT numbering_sequence, document_number FROM approvals
+                """SELECT numbering_sequence, document_number, invoice_id FROM approvals
                    WHERE status IN ('pending', 'approved', 'sending', 'submitted', 'unknown')
                    AND document_number IS NOT NULL"""
             ).fetchall()
-            return [(r[0] or "", r[1]) for r in rows]
+            return [(r[0] or "", r[1], r[2]) for r in rows]
 
         return await self.run(_q)
 

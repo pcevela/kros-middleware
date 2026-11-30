@@ -752,3 +752,44 @@ async def test_null_origin_without_fetch_metadata_is_rejected(harness: Harness):
     )
     assert r.status_code == 403
     assert not harness.kros.sends()
+
+
+# ---------------------------------------------------------------------------- reused invoice numbers
+
+
+async def test_freeze_does_not_outlive_a_deleted_invoice(harness: Harness):
+    # A sent invoice is deleted in KROS, which then gives its number to the next invoice.
+    await request_send(harness)
+    assert (await approve(harness)).status_code == 200
+    del harness.kros.invoices[159]
+    r = await harness.post_json(
+        "/api/invoices", {"data": {"documentNumber": "2026001", "numberingSequence": "FA", "variableSymbol": "2026001"}}
+    )
+    assert r.status_code == 202
+
+
+async def test_freeze_does_not_follow_a_renumbered_invoice(harness: Harness):
+    await request_send(harness)
+    assert (await approve(harness)).status_code == 200
+    harness.kros.invoices[159]["documentNumber"] = "2026099"
+    r = await harness.post_json("/api/invoices", {"data": {"documentNumber": "2026001", "numberingSequence": "FA"}})
+    assert r.status_code == 202
+    r = await harness.post_json("/api/invoices", {"data": {"documentNumber": "2026099", "numberingSequence": "FA"}})
+    assert r.status_code == 202  # the approval froze the number it had then, not the new one
+
+
+async def test_freeze_fails_closed_when_kros_cannot_confirm(harness: Harness):
+    await request_send(harness)
+    assert (await approve(harness)).status_code == 200
+    upstream = harness.app.state.core.upstream
+    original = upstream.request
+
+    async def unreachable_for_reads(method, path, *args, **kwargs):
+        if method == "GET":
+            raise httpx.ConnectError("down")
+        return await original(method, path, *args, **kwargs)
+
+    upstream.request = unreachable_for_reads
+    del harness.kros.invoices[159]  # would unfreeze, if KROS could be asked
+    r = await harness.post_json("/api/invoices", {"data": {"documentNumber": "2026001", "numberingSequence": "FA"}})
+    assert r.status_code == 409 and r.json()["errorCode"] == "invoiceFrozen"
