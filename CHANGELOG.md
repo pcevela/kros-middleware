@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* Fix: the example Quadlet did not start with crun 1.31 (`open .../run/secrets/...: No such file or
+  directory`), because crun no longer creates the secrets' mount points on a read-only root filesystem. It
+  now mounts a small tmpfs at `/run/secrets`. Existing installs need the same `Tmpfs=` line added to their
+  unit; the image is unchanged.
+
 ## 0.2.3
 
 * Fix: the overwrite freeze on an invoice under approval or sent was keyed only by its number. KROS reuses the
