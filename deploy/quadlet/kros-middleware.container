@@ -39,6 +39,9 @@ Volume=kros-middleware-data.volume:/data:Z,U
 User=1001
 ReadOnly=true
 Tmpfs=/tmp:rw,size=16m,mode=1777
+# crun 1.31+ no longer creates the mount points for the secrets on a read-only root filesystem, so the
+# container would not start without a writable /run/secrets (containers/crun#2480).
+Tmpfs=/run/secrets:rw,size=64k,nosuid,nodev,noexec,mode=0755
 DropCapability=ALL
 NoNewPrivileges=true
 PodmanArgs=--memory=256m --pids-limit=128
